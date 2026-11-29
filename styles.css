@@ -678,3 +678,189 @@ body.sidebar-collapsed .sidebar:after { content:"G"; display:block; margin:18px 
 .secret-talk-detail-actions button{padding:9px 13px;border-radius:9px;cursor:pointer}
 @media(max-width:850px){.secret-talk-grid{grid-template-columns:1fr}.secret-talk-jobs{max-height:260px}}
 @media(max-width:600px){.secret-talk-heading{text-align:left}.secret-talk-create,.secret-talk-jobs-card,.secret-talk-detail{padding:15px}.secret-talk-detail-head{flex-direction:column}.secret-talk-options{grid-template-columns:1fr 1fr}.secret-talk-create textarea{min-height:120px}}
+
+/* GloopNext unified button polish — append this to the END of styles.css */
+:root {
+  --gn-button-bg: #1b2942;
+  --gn-button-hover: #263958;
+  --gn-button-border: rgba(151, 174, 220, .18);
+  --gn-button-text: #eef3ff;
+  --gn-accent-a: #a8b5ff;
+  --gn-accent-b: #7186ff;
+}
+
+button,
+input[type="button"],
+input[type="submit"] {
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled),
+input[type="button"]:not(:disabled),
+input[type="submit"]:not(:disabled) {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input[type="button"]:focus-visible,
+input[type="submit"]:focus-visible {
+  outline: 2px solid var(--gn-accent-a);
+  outline-offset: 3px;
+}
+
+/* Shared dark button treatment. More specific existing component styles
+   can still override these rules where the design intentionally differs. */
+.auth-back,
+.nav,
+.newchat,
+.project-add,
+.history-open,
+.history-pin,
+.history-more,
+.project-item,
+.project-more,
+.attach-button,
+.composebottom button,
+.chat-tool-chips button,
+.chips button,
+.controls button,
+.wide,
+.usage button,
+header button,
+.auth-choice,
+.primary-btn,
+button[data-tool],
+button[data-action],
+button[data-prompt] {
+  color: var(--gn-button-text);
+  background: var(--gn-button-bg);
+  border: 1px solid var(--gn-button-border);
+  border-radius: 12px;
+  transition:
+    background .18s ease,
+    border-color .18s ease,
+    transform .18s ease,
+    box-shadow .18s ease;
+}
+
+.auth-back:hover,
+.nav:hover,
+.newchat:hover,
+.project-add:hover,
+.history-open:hover,
+.history-pin:hover,
+.history-more:hover,
+.project-item:hover,
+.project-more:hover,
+.attach-button:hover,
+.composebottom button:hover,
+.chat-tool-chips button:hover,
+.chips button:hover,
+.controls button:hover,
+.wide:hover,
+.usage button:hover,
+header button:hover,
+.auth-choice:hover,
+button[data-tool]:hover,
+button[data-action]:hover,
+button[data-prompt]:hover {
+  background: var(--gn-button-hover);
+  border-color: rgba(168, 181, 255, .48);
+  transform: translateY(-1px);
+  box-shadow: 0 7px 20px rgba(0, 0, 0, .18);
+}
+
+button:disabled,
+input:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Primary actions use the same GloopNext gradient throughout the app. */
+.primary-btn,
+#startLocal,
+#continueVerified,
+#sendButton,
+#send,
+#makeImage,
+#makeVideo,
+#makeCode,
+#makeMusic,
+#planBrowser,
+#saveLocation,
+#sendButton[type="submit"] {
+  color: #10172c;
+  background: linear-gradient(135deg, var(--gn-accent-a), var(--gn-accent-b));
+  border: 1px solid rgba(190, 200, 255, .5);
+  border-radius: 12px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(113, 134, 255, .16);
+}
+
+.primary-btn:hover,
+#startLocal:hover,
+#continueVerified:hover,
+#sendButton:hover,
+#send:hover,
+#makeImage:hover,
+#makeVideo:hover,
+#makeCode:hover,
+#makeMusic:hover,
+#planBrowser:hover,
+#saveLocation:hover {
+  filter: brightness(1.07);
+  box-shadow: 0 10px 28px rgba(113, 134, 255, .25);
+  transform: translateY(-1px);
+}
+
+/* Fix browser-default appearance on the local-device continue button. */
+#authLocal #startLocal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 22px;
+  width: 100%;
+  font-size: 15px;
+}
+
+/* Make the two sign-in choices feel like matching selectable cards. */
+#authWelcome .auth-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  min-height: 76px;
+  padding: 16px 18px;
+  text-align: left;
+}
+
+#authWelcome .auth-choice small,
+#authWelcome .auth-choice em {
+  color: #aebbd6;
+}
+
+.auth-back {
+  min-height: 38px;
+  padding: 7px 13px;
+  margin-bottom: 22px;
+}
+
+.send,
+#send {
+  min-width: 46px;
+  min-height: 46px;
+  border-radius: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input[type="button"],
+  input[type="submit"] {
+    transition: none !important;
+  }
+}
