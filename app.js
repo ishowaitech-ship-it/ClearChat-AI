@@ -40,6 +40,10 @@ let supabaseClient = null;
 let isGenerating = false;
 let pendingFiles = [];
 let displayName = localStorage.getItem("gloopnext_display_name") || "";
+let secretTalkJobs = [];
+let selectedSecretTalkJobId = null;
+let secretTalkPollTimer = null;
+const SECRET_TALK_STORAGE_KEY = "gloopnext_secret_talk_jobs_v1";
 
 function loadStorage() {
   try {
@@ -533,6 +537,144 @@ function changeLanguage(language) {
   localStorage.setItem(STORAGE_KEYS.language, language);
 }
 
+function loadSecretTalkJobs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SECRET_TALK_STORAGE_KEY) || "[]");
+    secretTalkJobs = Array.isArray(saved) ? saved.slice(0, 30) : [];
+  } catch {
+    secretTalkJobs = [];
+  }
+}
+
+function saveSecretTalkJobs() {
+  localStorage.setItem(SECRET_TALK_STORAGE_KEY, JSON.stringify(secretTalkJobs.slice(0, 30)));
+}
+
+function secretTalkStatusLabel(status) {
+  return ({ queued: "Queued", running: "Agents working", completed: "Completed", failed: "Needs attention", cancelled: "Cancelled" })[status] || "Saved";
+}
+
+function renderSecretTalkJobs() {
+  const host = $("secretTalkJobs");
+  if (!host) return;
+  if (!secretTalkJobs.length) {
+    host.innerHTML = '<p class="secret-talk-empty">No tasks yet. Start one to see your agents collaborate.</p>';
+    return;
+  }
+  host.innerHTML = secretTalkJobs.map(job => `
+    <button type="button" class="secret-talk-job ${job.id === selectedSecretTalkJobId ? "selected" : ""}" data-secret-job="${escapeHTML(job.id)}">
+      <span class="secret-talk-job-mark">${job.status === "completed" ? "✓" : job.status === "failed" ? "!" : job.status === "cancelled" ? "Ⅱ" : "◌"}</span>
+      <span class="secret-talk-job-copy"><b>${escapeHTML(job.prompt.slice(0, 62) || "Secret Talk task")}</b><small>${escapeHTML(secretTalkStatusLabel(job.status))} · ${Math.max(0, Math.min(100, Number(job.progress || 0)))}%</small></span>
+      <span class="secret-talk-job-arrow">›</span>
+    </button>`).join("");
+}
+
+function renderSecretTalkDetail() {
+  const host = $("secretTalkDetail");
+  if (!host) return;
+  const job = secretTalkJobs.find(item => item.id === selectedSecretTalkJobId);
+  if (!job) { host.classList.add("hidden"); host.innerHTML = ""; return; }
+  host.classList.remove("hidden");
+  const progress = Math.max(0, Math.min(100, Number(job.progress || 0)));
+  const final = job.final ? `<div class="secret-talk-final"><h3>Final answer</h3><div class="secret-talk-final-text">${formatMessage(job.final)}</div></div>` : "";
+  const error = job.error ? `<p class="secret-talk-error">${escapeHTML(job.error)}</p>` : "";
+  const active = ["queued", "running"].includes(job.status);
+  host.innerHTML = `
+    <div class="secret-talk-detail-head"><div><small>SECRET TALK TASK</small><h2>${escapeHTML(job.prompt.slice(0, 90))}</h2></div><span class="secret-talk-status ${escapeHTML(job.status)}">${escapeHTML(secretTalkStatusLabel(job.status))}</span></div>
+    <div class="secret-talk-progress"><div style="width:${progress}%"></div></div>
+    <div class="secret-talk-progress-label"><span>${escapeHTML(job.currentAgent || (active ? "Waiting for an agent…" : "Task finished"))}</span><b>${progress}%</b></div>
+    <div class="secret-talk-agent-row">${Array.from({length:Number(job.agentCount || 3)}, (_,i)=>`<span class="${i < Number(job.completedAgents || 0) ? "done" : ""}">Agent ${i+1}</span>`).join("")}</div>
+    ${final}${error}
+    <div class="secret-talk-detail-actions">${active ? '<button id="cancelSecretTalk" class="danger-outline" type="button">Cancel task</button>' : ''}${job.final ? '<button id="copySecretTalk" class="secondary" type="button">Copy final answer</button>' : ''}</div>
+    <p class="secret-talk-private-note">Agent-to-agent messages stay private. This panel shows task progress and the final response, not the internal conversation.</p>`;
+  $("cancelSecretTalk")?.addEventListener("click", () => cancelSecretTalk(job.id));
+  $("copySecretTalk")?.addEventListener("click", () => { GenUICopySecretTalk(job.final); });
+}
+
+function GenUICopySecretTalk(value) {
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(value).then(() => toast("Final answer copied.")).catch(() => toast("Could not copy automatically."));
+  else toast("Clipboard access is unavailable in this browser.");
+}
+
+async function secretTalkRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: options.method || "GET",
+    headers: { "Content-Type": "application/json", ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}) },
+    body: options.body ? JSON.stringify(options.body) : undefined
+  });
+  let data;
+  try { data = await response.json(); } catch { throw new Error(`Server returned an invalid response (${response.status}).`); }
+  if (!response.ok || data.ok === false) throw new Error(data.error || `Request failed (${response.status}).`);
+  return data;
+}
+
+async function startSecretTalk() {
+  const prompt = $("secretTalkPrompt")?.value.trim() || "";
+  if (!prompt) { toast("Describe what the agents should work on first."); return; }
+  if (!API_BASE) { toast("The GloopNext API is not configured."); return; }
+  const button = $("startSecretTalk");
+  if (button) { button.disabled = true; button.textContent = "Starting agents…"; }
+  try {
+    const result = await secretTalkRequest("/api/secret-talk/jobs", {
+      method: "POST",
+      body: { prompt, agentCount: Number($("secretTalkAgentCount")?.value || 3), rounds: Number($("secretTalkRounds")?.value || 2) }
+    });
+    const job = { id: result.jobId, token: result.accessToken, prompt, status: result.status || "queued", progress: 0, agentCount: Number($("secretTalkAgentCount")?.value || 3), createdAt: Date.now() };
+    secretTalkJobs.unshift(job);
+    secretTalkJobs = secretTalkJobs.slice(0, 30);
+    selectedSecretTalkJobId = job.id;
+    saveSecretTalkJobs();
+    $("secretTalkPrompt").value = "";
+    renderSecretTalkJobs();
+    renderSecretTalkDetail();
+    toast("Secret Talk started. Agents will keep working in the background.");
+    refreshSecretTalkJobs();
+  } catch (error) {
+    toast("Could not start Secret Talk: " + error.message);
+  } finally {
+    if (button) { button.disabled = false; button.textContent = "◈ Start Secret Talk"; }
+  }
+}
+
+async function refreshSecretTalkJobs() {
+  if (!API_BASE || !secretTalkJobs.length || document.visibilityState === "hidden") return;
+  await Promise.all(secretTalkJobs.map(async job => {
+    if (!job.token || !job.id) return;
+    try {
+      const result = await secretTalkRequest(`/api/secret-talk/jobs/${encodeURIComponent(job.id)}`, { token: job.token });
+      Object.assign(job, result.job || {});
+    } catch (error) {
+      if (/not found|unauthorized|expired/i.test(error.message)) job.error = error.message;
+    }
+  }));
+  saveSecretTalkJobs();
+  renderSecretTalkJobs();
+  renderSecretTalkDetail();
+}
+
+async function cancelSecretTalk(id) {
+  const job = secretTalkJobs.find(item => item.id === id);
+  if (!job) return;
+  try {
+    await secretTalkRequest(`/api/secret-talk/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", token: job.token, body: {} });
+    job.status = "cancelled";
+    saveSecretTalkJobs();
+    renderSecretTalkJobs();
+    renderSecretTalkDetail();
+    toast("Secret Talk task cancelled.");
+  } catch (error) { toast("Could not cancel task: " + error.message); }
+}
+
+function showSecretTalkView() {
+  document.querySelectorAll(".view").forEach(view => view.classList.add("hidden"));
+  $("secretTalkView")?.classList.remove("hidden");
+  if ($("crumb")) $("crumb").textContent = "Secret Talk";
+  closeMobileSidebar();
+  renderSecretTalkJobs();
+  renderSecretTalkDetail();
+  refreshSecretTalkJobs();
+}
+
 function showPlans() {
   document.querySelectorAll(".view").forEach(view => view.classList.add("hidden"));
   $("plansView")?.classList.remove("hidden");
@@ -767,6 +909,16 @@ function initializeEventListeners() {
   });
   
   // Chat controls
+  $("secretTalkOpen")?.addEventListener("click", showSecretTalkView);
+  $("startSecretTalk")?.addEventListener("click", startSecretTalk);
+  $("secretTalkJobs")?.addEventListener("click", event => {
+    const button = event.target.closest("[data-secret-job]");
+    if (!button) return;
+    selectedSecretTalkJobId = button.dataset.secretJob;
+    renderSecretTalkJobs();
+    renderSecretTalkDetail();
+    refreshSecretTalkJobs();
+  });
   $("send")?.addEventListener("click", sendMessage);
   $("stopButton")?.addEventListener("click", stopGeneration);
   $("chatInput")?.addEventListener("keydown", event => {
@@ -928,6 +1080,8 @@ function initializeEventListeners() {
 
 function initializeApp() {
   loadStorage();
+  loadSecretTalkJobs();
+  if (!secretTalkPollTimer) secretTalkPollTimer = setInterval(refreshSecretTalkJobs, 7000);
   initializeSupabaseClient();
 
   if (!activeChatId || !chats.some(chat => chat.id === activeChatId)) {
@@ -953,6 +1107,8 @@ function initializeApp() {
   initializeEventListeners();
   renderPlanCards();
   renderAll();
+  renderSecretTalkJobs();
+  if (secretTalkJobs.length) { selectedSecretTalkJobId = secretTalkJobs[0].id; refreshSecretTalkJobs(); }
   checkUser().then(renderProfile);
 }
 

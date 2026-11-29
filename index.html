@@ -60,6 +60,7 @@
 
 <nav class="workspace-nav">
 <button class="nav active" data-tool="chat">◉　All-in-One Chat</button>
+<button class="nav" id="secretTalkOpen" type="button">◈　Secret Talk</button>
 </nav>
 
 <div class="project-heading">
@@ -158,6 +159,7 @@
 <div class="composer-input-row"><button id="attachButton" class="attach-button" type="button" title="Add files" aria-label="Add files">＋</button><input id="filePicker" type="file" multiple hidden accept=".txt,.md,.csv,.json,.js,.ts,.jsx,.tsx,.html,.css,.py,.java,.cpp,.c,.h,.xml,.yaml,.yml,.log"><textarea id="chatInput" placeholder="Message GloopNext..." rows="2"></textarea></div>
 <div class="composebottom">
 <div>
+<button id="secretTalkToggle" class="secret-talk-toggle" type="button" aria-pressed="false">🕵️ Secret Talk: Off</button>
 <button id="mic">🎙 Voice</button>
 <select id="voiceLang">
 <option value="en-US">English</option>
@@ -290,6 +292,34 @@
 <div id="browserOut" class="plan hidden"></div>
 </div>
 <p class="fine">Free plan: 10 browser prompts. This starter does not move your mouse or control other websites.</p>
+</section>
+
+<section id="secretTalkView" class="view hidden">
+  <div class="secret-talk-shell">
+    <div class="secret-talk-heading">
+      <small>GLOOPNEXT MULTI-AGENT WORKSPACE</small>
+      <h1>Secret <em>Talk</em></h1>
+      <p>Give a task to a team of AI agents. They collaborate in the background, save their progress, and prepare one final answer.</p>
+    </div>
+    <div class="secret-talk-grid">
+      <div class="card secret-talk-create">
+        <div class="secret-talk-card-title"><span class="secret-talk-icon">◈</span><div><b>Start a persistent task</b><small>It keeps running if you close this tab.</small></div></div>
+        <label for="secretTalkPrompt">What should the agents work on?</label>
+        <textarea id="secretTalkPrompt" maxlength="8000" placeholder="Describe a question, project, or problem for your agents to work on..."></textarea>
+        <div class="secret-talk-options">
+          <div><label for="secretTalkAgentCount">Number of agents</label><select id="secretTalkAgentCount"><option value="2">2 agents</option><option value="3" selected>3 agents</option><option value="4">4 agents</option><option value="5">5 agents</option></select></div>
+          <div><label for="secretTalkRounds">Collaboration rounds</label><select id="secretTalkRounds"><option value="1">1 round</option><option value="2" selected>2 rounds</option><option value="3">3 rounds</option></select></div>
+        </div>
+        <button id="startSecretTalk" class="wide">◈ Start Secret Talk</button>
+        <p class="secret-talk-note">Persistent tasks run on Cloudflare after they are started. AI usage may incur account charges. Agents work from their model knowledge and your prompt; web browsing and external actions are not enabled in this version.</p>
+      </div>
+      <div class="card secret-talk-jobs-card">
+        <div class="secret-talk-card-title"><span class="secret-talk-icon">◷</span><div><b>Your persistent tasks</b><small>Saved on this browser and on the server.</small></div></div>
+        <div id="secretTalkJobs" class="secret-talk-jobs"><p class="secret-talk-empty">No tasks yet. Start one to see your agents collaborate.</p></div>
+      </div>
+    </div>
+    <div id="secretTalkDetail" class="card secret-talk-detail hidden" aria-live="polite"></div>
+  </div>
 </section>
 
 <section id="plansView" class="view hidden">
