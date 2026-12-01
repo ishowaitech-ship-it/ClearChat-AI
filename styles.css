@@ -921,3 +921,23 @@ input:disabled {
 .sidebar .usage .meter {
   margin-bottom: 4px;
 }
+
+
+/* GloopNext chat menu + memory settings update */
+.history-row { position:relative; }
+.history-actions { opacity:1; }
+.history-more { flex:0 0 27px; }
+.chat-menu { top:calc(100% + 3px); right:4px; min-width:180px; }
+.chat-menu.hidden { display:none !important; }
+.chat-menu-item { font-family:'DM Sans',sans-serif; }
+.chat-action-modal input { width:100%; background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:9px; padding:12px; font:13px 'DM Sans',sans-serif; margin:0 0 8px; }
+.chat-dialog-actions { display:flex; gap:9px; margin-top:18px; }
+.chat-dialog-actions button { flex:1; padding:11px 14px; border-radius:9px; border:1px solid var(--line); cursor:pointer; font:600 12px 'DM Sans',sans-serif; }
+.chat-dialog-actions .danger { background:#b93849; color:#fff; border-color:#b93849; }
+.chat-dialog-actions .secondary { background:var(--panel2); color:var(--text); }
+.memory-settings { margin:18px 0 8px; padding:13px; border:1px solid var(--line); border-radius:10px; background:var(--panel2); }
+.memory-settings .memory-toggle { display:flex; align-items:center; gap:9px; margin:0; }
+.memory-settings input { width:auto; margin:0; accent-color:var(--accent2); }
+.memory-settings p { margin:8px 0; }
+.memory-settings button { border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); padding:9px 11px; cursor:pointer; font:11px 'DM Sans',sans-serif; }
+@media(max-width:700px) { .chat-menu { right:0; } .chat-dialog-actions { flex-direction:column; } }

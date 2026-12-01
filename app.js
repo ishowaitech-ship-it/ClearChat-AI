@@ -124,16 +124,69 @@ function deleteChat(id) {
   renderAll();
 }
 
-function renameChat(id) {
+let pendingRenameChatId = null;
+let pendingDeleteChatId = null;
+let openChatMenuId = null;
+
+function closeChatMenus() {
+  openChatMenuId = null;
+  document.querySelectorAll(".chat-menu").forEach(menu => menu.classList.add("hidden"));
+  document.querySelectorAll(".history-more[aria-expanded='true']").forEach(button => button.setAttribute("aria-expanded", "false"));
+}
+
+function toggleChatMenu(id, button) {
+  const row = button.closest(".history-row");
+  const menu = row?.querySelector(".chat-menu");
+  if (!menu) return;
+  const wasOpen = openChatMenuId === id && !menu.classList.contains("hidden");
+  closeChatMenus();
+  if (!wasOpen) {
+    openChatMenuId = id;
+    menu.classList.remove("hidden");
+    button.setAttribute("aria-expanded", "true");
+  }
+}
+
+function openRenameChat(id) {
   const chat = chats.find(item => item.id === id);
   if (!chat) return;
+  closeChatMenus();
+  pendingRenameChatId = id;
+  const input = $("renameChatInput");
+  if (input) input.value = chat.title;
+  $("renameChatModal")?.classList.remove("hidden");
+  setTimeout(() => { input?.focus(); input?.select(); }, 0);
+}
 
-  const name = prompt("Enter a new chat name:", chat.title);
-  if (name && name.trim()) {
-    chat.title = name.trim();
-    saveChats();
-    renderAll();
-  }
+function saveRenamedChat() {
+  const chat = chats.find(item => item.id === pendingRenameChatId);
+  const name = $("renameChatInput")?.value.trim();
+  if (!chat || !name) { toast("Enter a chat name first."); return; }
+  chat.title = name.slice(0, 80);
+  saveChats();
+  pendingRenameChatId = null;
+  $("renameChatModal")?.classList.add("hidden");
+  renderAll();
+  toast("Chat renamed.");
+}
+
+function openDeleteChat(id) {
+  const chat = chats.find(item => item.id === id);
+  if (!chat) return;
+  closeChatMenus();
+  pendingDeleteChatId = id;
+  const label = $("deleteChatName");
+  if (label) label.textContent = chat.title;
+  $("deleteChatModal")?.classList.remove("hidden");
+}
+
+function confirmDeleteChat() {
+  if (!pendingDeleteChatId) return;
+  const id = pendingDeleteChatId;
+  pendingDeleteChatId = null;
+  $("deleteChatModal")?.classList.add("hidden");
+  deleteChat(id);
+  toast("Chat deleted.");
 }
 
 function togglePin(id) {
@@ -235,11 +288,14 @@ function renderChatHistory() {
         ${chat.pinned ? "★" : "☆"}
       </button>
 
-      <button class="history-more"
-        data-action="chat-menu"
-        data-id="${escapeHTML(chat.id)}">
-        •••
-      </button>
+      <button class="history-more" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false"
+        data-action="chat-menu" data-id="${escapeHTML(chat.id)}">•••</button>
+      <div class="chat-menu hidden" role="menu" aria-label="Chat options">
+        <button class="chat-menu-item" type="button" role="menuitem" data-action="rename-chat" data-id="${escapeHTML(chat.id)}">✎　Rename</button>
+        <button class="chat-menu-item" type="button" role="menuitem" data-action="pin-chat" data-id="${escapeHTML(chat.id)}">${chat.pinned ? "☆　Unpin" : "★　Pin"}</button>
+        <div class="chat-menu-label">Manage chat</div>
+        <button class="chat-menu-item danger" type="button" role="menuitem" data-action="delete-chat" data-id="${escapeHTML(chat.id)}">⌫　Delete</button>
+      </div>
     </div>
   `).join("");
 }
@@ -348,6 +404,42 @@ function setGenerating(value) {
 }
 
 
+const LOCAL_MEMORY_KEY = "gloopnext_local_memories_v1";
+const MEMORY_ENABLED_KEY = "gloopnext_memory_enabled";
+
+function memoryIsEnabled() {
+  return localStorage.getItem(MEMORY_ENABLED_KEY) !== "false";
+}
+
+function getLocalMemories() {
+  try {
+    const value = JSON.parse(localStorage.getItem(LOCAL_MEMORY_KEY) || "[]");
+    return Array.isArray(value) ? value.filter(item => typeof item === "string").slice(0, 30) : [];
+  } catch { return []; }
+}
+
+function saveLocalMemories(items) {
+  const cleaned = [...new Set([ ...getLocalMemories(), ...(Array.isArray(items) ? items : []) ]
+    .filter(item => typeof item === "string")
+    .map(item => item.trim().slice(0, 300))
+    .filter(Boolean))].slice(-30);
+  localStorage.setItem(LOCAL_MEMORY_KEY, JSON.stringify(cleaned));
+}
+
+function clearLocalMemories() {
+  localStorage.removeItem(LOCAL_MEMORY_KEY);
+  toast("This device's saved memories were cleared.");
+}
+
+async function getAuthAccessToken() {
+  if (!supabaseClient) return "";
+  try {
+    const { data } = await supabaseClient.auth.getSession();
+    currentUser = data.session?.user || null;
+    return data.session?.access_token || "";
+  } catch { return ""; }
+}
+
 async function streamLocalChat(prompt, attachments = []) {
   if (!API_BASE) {
     throw new Error("Cloud backend is not configured. Check config.js.");
@@ -367,16 +459,23 @@ async function streamLocalChat(prompt, attachments = []) {
   const bubble = container?.lastElementChild;
   const content = bubble?.querySelector(".message-content");
   let displayed = "";
+  const accessToken = await getAuthAccessToken();
+  const history = chat.messages.slice(0, -1);
+  if (history.length && history[history.length - 1].role === "user") history.pop();
 try {
     const response = await fetch(`${API_BASE}/api/chat`, {
       method: "POST",
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
       },
       body: JSON.stringify({
         message: prompt,
         language: $("voiceLang")?.value || "en-US",
-        attachments
+        attachments,
+        history: history.slice(-16).map(item => ({ role: item.role, content: item.content })).filter(item => ["user", "assistant"].includes(item.role) && typeof item.content === "string"),
+        memoryEnabled: memoryIsEnabled(),
+        localMemories: currentUser ? [] : getLocalMemories()
       }),
       signal: activeChatController?.signal
     });
@@ -391,6 +490,10 @@ try {
 
     if (!reply.trim()) {
       throw new Error("The AI returned an empty response.");
+    }
+
+    if (!accessToken && memoryIsEnabled() && Array.isArray(data.memoryUpdates)) {
+      saveLocalMemories(data.memoryUpdates);
     }
 
     assistantMessage.content = "";
@@ -952,13 +1055,25 @@ function initializeEventListeners() {
 
     if (action === "pin-chat") togglePin(id);
 
-    if (action === "chat-menu") {
-      const choice = prompt("Type rename or delete:");
+    if (action === "chat-menu") toggleChatMenu(id, button);
+    if (action === "rename-chat") openRenameChat(id);
+    if (action === "delete-chat") openDeleteChat(id);
+  });
 
-      if (choice?.toLowerCase() === "rename") renameChat(id);
-
-      if (choice?.toLowerCase() === "delete") deleteChat(id);
-    }
+  $("chatHistory")?.addEventListener("click", event => {
+    if (!event.target.closest(".history-row")) closeChatMenus();
+  });
+  document.addEventListener("click", event => {
+    if (!event.target.closest("#chatHistory .history-row")) closeChatMenus();
+  });
+  $("saveRenameChat")?.addEventListener("click", saveRenamedChat);
+  $("renameChatInput")?.addEventListener("keydown", event => {
+    if (event.key === "Enter") saveRenamedChat();
+    if (event.key === "Escape") $("renameChatModal")?.classList.add("hidden");
+  });
+  $("confirmDeleteChat")?.addEventListener("click", confirmDeleteChat);
+  document.querySelectorAll("[data-close='renameChatModal'], [data-close='deleteChatModal']").forEach(button => {
+    button.addEventListener("click", () => button.closest(".backdrop")?.classList.add("hidden"));
   });
 
   // Project actions
@@ -1003,6 +1118,13 @@ function initializeEventListeners() {
     renderProfile();
     toast("Name saved on this device.");
   });
+
+  $("memoryEnabled")?.addEventListener("change", event => {
+    localStorage.setItem(MEMORY_ENABLED_KEY, event.target.checked ? "true" : "false");
+    toast(event.target.checked ? "Memory enabled." : "Memory paused.");
+  });
+  $("clearLocalMemory")?.addEventListener("click", clearLocalMemories);
+  if ($("memoryEnabled")) $("memoryEnabled").checked = memoryIsEnabled();
 
   $("saveSettings")?.addEventListener("click", () => {
     const theme = $("themeSelect")?.value || "dark";
@@ -1078,7 +1200,36 @@ function initializeEventListeners() {
 
 }
 
+function ensureMemoryAndChatDialogs() {
+  if (!$("renameChatModal")) {
+    const markup = `
+      <div id="renameChatModal" class="backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="renameChatTitle">
+        <div class="modal chat-action-modal"><button class="close" type="button" data-close="renameChatModal" aria-label="Close">×</button>
+          <small>CHAT OPTIONS</small><h2 id="renameChatTitle">Rename chat</h2>
+          <label for="renameChatInput">Chat name</label><input id="renameChatInput" type="text" maxlength="80" placeholder="Enter a chat name">
+          <button id="saveRenameChat" class="wide" type="button">Save name</button>
+        </div>
+      </div>
+      <div id="deleteChatModal" class="backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteChatTitle">
+        <div class="modal chat-action-modal"><button class="close" type="button" data-close="deleteChatModal" aria-label="Close">×</button>
+          <small>CHAT OPTIONS</small><h2 id="deleteChatTitle">Delete this chat?</h2>
+          <p>This will remove <strong id="deleteChatName"></strong> from this browser's chat history. This cannot be undone.</p>
+          <div class="chat-dialog-actions"><button id="confirmDeleteChat" class="danger" type="button">Delete chat</button><button class="secondary" type="button" data-close="deleteChatModal">Cancel</button></div>
+        </div>
+      </div>`;
+    document.body.insertAdjacentHTML("beforeend", markup);
+  }
+  if ($("settingsModal") && !$("memoryEnabled")) {
+    const saveButton = $("saveSettings");
+    const section = document.createElement("div");
+    section.className = "memory-settings";
+    section.innerHTML = '<label class="memory-toggle"><input id="memoryEnabled" type="checkbox" checked> Enable GloopNext memory</label><p>Guests keep memories in this browser. Signed-in users can sync memories through their account.</p><button id="clearLocalMemory" type="button">Clear device memories</button>';
+    if (saveButton) saveButton.before(section); else $("settingsModal").querySelector(".modal")?.append(section);
+  }
+}
+
 function initializeApp() {
+  ensureMemoryAndChatDialogs();
   loadStorage();
   loadSecretTalkJobs();
   if (!secretTalkPollTimer) secretTalkPollTimer = setInterval(refreshSecretTalkJobs, 7000);
