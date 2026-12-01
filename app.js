@@ -667,7 +667,7 @@ function renderSecretTalkJobs() {
   host.innerHTML = secretTalkJobs.map(job => `
     <button type="button" class="secret-talk-job ${job.id === selectedSecretTalkJobId ? "selected" : ""}" data-secret-job="${escapeHTML(job.id)}">
       <span class="secret-talk-job-mark">${job.status === "completed" ? "✓" : job.status === "failed" ? "!" : job.status === "cancelled" ? "Ⅱ" : "◌"}</span>
-      <span class="secret-talk-job-copy"><b>${escapeHTML(job.prompt.slice(0, 62) || "Secret Talk task")}</b><small>${escapeHTML(secretTalkStatusLabel(job.status))} · ${Math.max(0, Math.min(100, Number(job.progress || 0)))}%</small></span>
+      <span class="secret-talk-job-copy"><b>${escapeHTML(job.prompt || "Secret Talk task")}</b><small>${escapeHTML(secretTalkStatusLabel(job.status))} · ${Math.max(0, Math.min(100, Number(job.progress || 0)))}%</small></span>
       <span class="secret-talk-job-arrow">›</span>
     </button>`).join("");
 }
@@ -682,14 +682,25 @@ function renderSecretTalkDetail() {
   const final = job.final ? `<div class="secret-talk-final"><h3>Final answer</h3><div class="secret-talk-final-text">${formatMessage(job.final)}</div></div>` : "";
   const error = job.error ? `<p class="secret-talk-error">${escapeHTML(job.error)}</p>` : "";
   const active = ["queued", "running"].includes(job.status);
+  const roundTranscript = Array.isArray(job.roundDetails) ? job.roundDetails.map(round => `
+    <section class="secret-talk-round">
+      <h3>${round.round === 1 ? "First round" : round.round === 2 ? "Second round" : `Round ${Number(round.round)}`}</h3>
+      ${(Array.isArray(round.agents) ? round.agents : []).map(agent => `
+        <article class="secret-talk-agent-note">
+          <b>${escapeHTML(agent.name || "Agent")}</b>
+          <div>${formatMessage(agent.contribution || "No contribution was returned.")}</div>
+        </article>`).join("")}
+    </section>`).join("") : "";
   host.innerHTML = `
-    <div class="secret-talk-detail-head"><div><small>SECRET TALK TASK</small><h2>${escapeHTML(job.prompt.slice(0, 90))}</h2></div><span class="secret-talk-status ${escapeHTML(job.status)}">${escapeHTML(secretTalkStatusLabel(job.status))}</span></div>
+    <div class="secret-talk-detail-head"><div><small>SECRET TALK TASK</small><h2>${escapeHTML(job.prompt || "Secret Talk task")}</h2></div><span class="secret-talk-status ${escapeHTML(job.status)}">${escapeHTML(secretTalkStatusLabel(job.status))}</span></div>
     <div class="secret-talk-progress"><div style="width:${progress}%"></div></div>
-    <div class="secret-talk-progress-label"><span>${escapeHTML(job.currentAgent || (active ? "Waiting for an agent…" : "Task finished"))}</span><b>${progress}%</b></div>
+    <div class="secret-talk-progress-label"><span>${escapeHTML(job.currentAgent || (active ? "Agents are working…" : "Task finished"))}</span><b>${progress}%</b></div>
     <div class="secret-talk-agent-row">${Array.from({length:Number(job.agentCount || 3)}, (_,i)=>`<span class="${i < Number(job.completedAgents || 0) ? "done" : ""}">Agent ${i+1}</span>`).join("")}</div>
+    ${active ? '<div class="secret-talk-live-panel"><b>◌ Agents are working</b><p>Preparing contributions and checking the task. The time shown is an estimate; actual model response times can vary.</p><div id="secretTalkEta">Estimated time remaining: calculating…</div></div>' : ''}
+    ${roundTranscript ? `<div class="secret-talk-discussion"><h3>Agent contributions</h3><p class="secret-talk-private-note">These are the agents’ written contributions and summaries, not private internal reasoning.</p>${roundTranscript}</div>` : ""}
     ${final}${error}
     <div class="secret-talk-detail-actions">${active ? '<button id="cancelSecretTalk" class="danger-outline" type="button">Cancel task</button>' : ''}${job.final ? '<button id="copySecretTalk" class="secondary" type="button">Copy final answer</button>' : ''}</div>
-    <p class="secret-talk-private-note">Agent-to-agent messages stay private. This panel shows task progress and the final response, not the internal conversation.</p>`;
+    <p class="secret-talk-private-note">The discussion panel shows agent contributions after the task finishes. This version runs the agents in one server request, so individual live messages are not streamed while they are being generated.</p>`;
   $("cancelSecretTalk")?.addEventListener("click", () => cancelSecretTalk(job.id));
   $("copySecretTalk")?.addEventListener("click", () => { GenUICopySecretTalk(job.final); });
 }
@@ -714,62 +725,61 @@ async function secretTalkRequest(path, options = {}) {
 
 async function startSecretTalk() {
   const prompt = $("secretTalkPrompt")?.value.trim() || "";
-
-  if (!prompt) {
-    toast("Describe what the agents should work on first.");
-    return;
-  }
-
-  if (!API_BASE) {
-    toast("The GloopNext API is not configured.");
-    return;
-  }
+  if (!prompt) { toast("Describe what the agents should work on first."); return; }
+  if (!API_BASE) { toast("The GloopNext API is not configured."); return; }
 
   const button = $("startSecretTalk");
+  const agentCount = Number($("secretTalkAgentCount")?.value || 2);
+  const rounds = Number($("secretTalkRounds")?.value || 1);
+  const estimatedSeconds = Math.max(15, Math.round((rounds + 1) * 12));
+  const startedAt = Date.now();
+  let etaTimer = null;
+  const workingJob = {
+    id: `working-${Date.now()}`, prompt, status: "running", progress: 5,
+    agentCount, completedAgents: 0, rounds, currentAgent: "Preparing the agent team…",
+    createdAt: startedAt, temporary: true
+  };
 
-  if (button) {
-    button.disabled = true;
-    button.textContent = "Agents thinking...";
-  }
+  secretTalkJobs.unshift(workingJob);
+  selectedSecretTalkJobId = workingJob.id;
+  renderSecretTalkJobs();
+  renderSecretTalkDetail();
+  const eta = $("secretTalkEta");
+  const updateEta = () => {
+    const remaining = Math.max(0, estimatedSeconds - Math.floor((Date.now() - startedAt) / 1000));
+    if (eta) eta.textContent = remaining > 0
+      ? `Estimated time remaining: about ${Math.floor(remaining / 60)}m ${remaining % 60}s`
+      : "Taking longer than estimated — the agents may still be working…";
+  };
+  updateEta();
+  etaTimer = setInterval(updateEta, 1000);
+  if (button) { button.disabled = true; button.textContent = "Agents thinking…"; }
 
   try {
     const result = await secretTalkRequest("/api/secret-talk/jobs", {
       method: "POST",
-      body: {
-        prompt: prompt,
-        agentCount: Number($("secretTalkAgentCount")?.value || 2),
-        rounds: Number($("secretTalkRounds")?.value || 1)
-      }
+      body: { prompt, agentCount, rounds }
     });
-
     const job = result.job;
-
-    if (!job) {
-      throw new Error("The server did not return a task.");
-    }
-
+    if (!job) throw new Error("The server did not return a task.");
+    secretTalkJobs = secretTalkJobs.filter(item => item.id !== workingJob.id);
     secretTalkJobs.unshift(job);
     secretTalkJobs = secretTalkJobs.slice(0, 30);
-
     selectedSecretTalkJobId = job.id;
-
     saveSecretTalkJobs();
-
     $("secretTalkPrompt").value = "";
-
     renderSecretTalkJobs();
     renderSecretTalkDetail();
-
     toast("Secret Talk completed!");
-
   } catch (error) {
+    secretTalkJobs = secretTalkJobs.filter(item => item.id !== workingJob.id);
+    selectedSecretTalkJobId = secretTalkJobs[0]?.id || null;
+    renderSecretTalkJobs();
+    renderSecretTalkDetail();
     toast("Secret Talk error: " + error.message);
-
   } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = "◈ Start Secret Talk";
-    }
+    if (etaTimer) clearInterval(etaTimer);
+    if (button) { button.disabled = false; button.textContent = "◈ Start Secret Talk"; }
   }
 }
 
