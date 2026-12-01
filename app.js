@@ -711,61 +711,84 @@ async function secretTalkRequest(path, options = {}) {
   return data;
 }
 
+
 async function startSecretTalk() {
   const prompt = $("secretTalkPrompt")?.value.trim() || "";
-  if (!prompt) { toast("Describe what the agents should work on first."); return; }
-  if (!API_BASE) { toast("The GloopNext API is not configured."); return; }
+
+  if (!prompt) {
+    toast("Describe what the agents should work on first.");
+    return;
+  }
+
+  if (!API_BASE) {
+    toast("The GloopNext API is not configured.");
+    return;
+  }
+
   const button = $("startSecretTalk");
-  if (button) { button.disabled = true; button.textContent = "Starting agents…"; }
+
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Agents thinking...";
+  }
+
   try {
     const result = await secretTalkRequest("/api/secret-talk/jobs", {
       method: "POST",
-      body: { prompt, agentCount: Number($("secretTalkAgentCount")?.value || 3), rounds: Number($("secretTalkRounds")?.value || 2) }
+      body: {
+        prompt: prompt,
+        agentCount: Number($("secretTalkAgentCount")?.value || 2),
+        rounds: Number($("secretTalkRounds")?.value || 1)
+      }
     });
-    const job = { id: result.jobId, token: result.accessToken, prompt, status: result.status || "queued", progress: 0, agentCount: Number($("secretTalkAgentCount")?.value || 3), createdAt: Date.now() };
+
+    const job = result.job;
+
+    if (!job) {
+      throw new Error("The server did not return a task.");
+    }
+
     secretTalkJobs.unshift(job);
     secretTalkJobs = secretTalkJobs.slice(0, 30);
+
     selectedSecretTalkJobId = job.id;
+
     saveSecretTalkJobs();
+
     $("secretTalkPrompt").value = "";
+
     renderSecretTalkJobs();
     renderSecretTalkDetail();
-    toast("Secret Talk started. Agents will keep working in the background.");
-    refreshSecretTalkJobs();
+
+    toast("Secret Talk completed!");
+
   } catch (error) {
-    toast("Could not start Secret Talk: " + error.message);
+    toast("Secret Talk error: " + error.message);
+
   } finally {
-    if (button) { button.disabled = false; button.textContent = "◈ Start Secret Talk"; }
+    if (button) {
+      button.disabled = false;
+      button.textContent = "◈ Start Secret Talk";
+    }
   }
 }
 
 async function refreshSecretTalkJobs() {
-  if (!API_BASE || !secretTalkJobs.length || document.visibilityState === "hidden") return;
-  await Promise.all(secretTalkJobs.map(async job => {
-    if (!job.token || !job.id) return;
-    try {
-      const result = await secretTalkRequest(`/api/secret-talk/jobs/${encodeURIComponent(job.id)}`, { token: job.token });
-      Object.assign(job, result.job || {});
-    } catch (error) {
-      if (/not found|unauthorized|expired/i.test(error.message)) job.error = error.message;
-    }
-  }));
-  saveSecretTalkJobs();
   renderSecretTalkJobs();
   renderSecretTalkDetail();
 }
 
 async function cancelSecretTalk(id) {
   const job = secretTalkJobs.find(item => item.id === id);
+
   if (!job) return;
-  try {
-    await secretTalkRequest(`/api/secret-talk/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", token: job.token, body: {} });
-    job.status = "cancelled";
-    saveSecretTalkJobs();
-    renderSecretTalkJobs();
-    renderSecretTalkDetail();
-    toast("Secret Talk task cancelled.");
-  } catch (error) { toast("Could not cancel task: " + error.message); }
+
+  if (job.status === "completed") {
+    toast("This task has already completed.");
+    return;
+  }
+
+  toast("This version cannot cancel a task while agents are working.");
 }
 
 function showSecretTalkView() {
