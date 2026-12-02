@@ -1281,3 +1281,60 @@ header {
 #chatView .welcome { width: 100%; }
 .attachment-chip { min-width: 0; }
 .attachment-chip span { max-width: 190px; }
+
+/* =========================================
+   GLOOPNEXT - FULL WIDTH CHAT REPAIR
+   ========================================= */
+
+@media (min-width: 761px) {
+
+  #chatView {
+    width: 100% !important;
+    max-width: none !important;
+    padding-left: 28px !important;
+    padding-right: 28px !important;
+  }
+
+  #chatView .chat {
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    margin: 0 !important;
+    flex: 1 1 auto !important;
+  }
+
+  #chatView #messages {
+    width: 100% !important;
+    max-width: none !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+  }
+
+  #chatView .composer,
+  #chatView .chat-usage-strip,
+  #chatView .chat-tool-hint,
+  #chatView .fine {
+    width: 100% !important;
+    max-width: none !important;
+  }
+}
+
+/* Mobile layout */
+@media (max-width: 760px) {
+  #chatView {
+    width: 100% !important;
+    padding: 12px !important;
+  }
+
+  #chatView .chat {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
+
+  #chatView .composer {
+    width: 100% !important;
+  }
+}
