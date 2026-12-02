@@ -492,8 +492,9 @@ try {
     if (!response.ok || data.ok === false) {
       throw new Error(data.error || "The AI request failed.");
     }
+    
+const reply = data.reply || data.message || data.text || "";
 
-    const reply = data.reply || data.message || "";
 
     if (!reply.trim()) {
       throw new Error("The AI returned an empty response.");
