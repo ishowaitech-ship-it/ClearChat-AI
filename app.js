@@ -36,6 +36,7 @@ let currentPlan = "free";
 let usage = {};
 let projects = [];
 let currentUser = null;
+let ownerSession = false;
 let supabaseClient = null;
 let isGenerating = false;
 let pendingFiles = [];
@@ -107,9 +108,11 @@ function createChat(title = "New chat", temporary = false) {
 }
 
 function selectChat(id) {
+  if (!chats.some(chat => chat.id === id)) return;
   activeChatId = id;
   localStorage.setItem(STORAGE_KEYS.activeChat, id);
   renderAll();
+  showChatView();
 }
 
 function deleteChat(id) {
@@ -309,7 +312,7 @@ function renderPlan() {
 
   for (const [type, limit] of Object.entries(limits)) {
     const count = Number(usage[type] || 0);
-    const value = limit === Infinity ? "Unlimited" : `${count} / ${limit}`;
+    const value = ownerSession ? "∞" : limit === Infinity ? "Unlimited" : `${count} / ${limit}`;
 
     const element = $(`${type}Usage`);
     if (element) element.textContent = value;
@@ -355,6 +358,8 @@ function renderProfile() {
   const avatar = document.querySelector(".profile .avatar");
   if (label) label.textContent = displayName || (currentUser?.email ? currentUser.email.split("@")[0] : "Guest workspace");
   if (avatar) avatar.textContent = (displayName || "G").trim().charAt(0).toUpperCase();
+  const profile = document.querySelector(".profile small");
+  if (profile && ownerSession) profile.textContent = "Owner · Unlimited usage";
   const input = $("displayNameInput");
   if (input && document.activeElement !== input) input.value = displayName;
 }
@@ -366,6 +371,7 @@ async function api(endpoint, body = {}, signal) {
 
   const response = await fetch(`${API_BASE}/api/${endpoint}`, {
     method: "POST",
+    credentials: "include",
     headers: {
       "Content-Type": "application/json"
     },
@@ -465,6 +471,7 @@ async function streamLocalChat(prompt, attachments = []) {
 try {
     const response = await fetch(`${API_BASE}/api/chat`, {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
@@ -549,13 +556,17 @@ async function sendMessage() {
   const files = [...pendingFiles];
   if (!prompt && files.length === 0) return;
 
-  const allowedExtensions = /\.(txt|md|csv|json|js|ts|jsx|tsx|html|css|py|java|cpp|c|h|xml|yaml|yml|log)$/i;
-  const unsupported = files.find(file => !allowedExtensions.test(file.name));
-  if (unsupported) {
-    toast(`This version can read text files only. ${unsupported.name} is not supported yet.`);
+  const allowedText = /\.(txt|md|csv|json|js|ts|jsx|tsx|html|css|py|java|cpp|c|h|xml|yaml|yml|log)$/i;
+  const invalid = files.find(file => !file.type.startsWith("image/") && !allowedText.test(file.name));
+  if (invalid) {
+    toast(`Unsupported file: ${invalid.name}. Attach an image or a text/code file.`);
     return;
   }
-  if (files.some(file => file.size > 20000)) {
+  if (files.some(file => file.type.startsWith("image/") && file.size > 5 * 1024 * 1024)) {
+    toast("Each image must be 5 MB or smaller.");
+    return;
+  }
+  if (files.some(file => !file.type.startsWith("image/") && file.size > 20000)) {
     toast("Keep each text attachment under 20 KB for now.");
     return;
   }
@@ -565,30 +576,61 @@ async function sendMessage() {
   $("welcome")?.classList.add("hidden");
   const fileNames = files.map(file => file.name);
   addMessage([prompt, ...fileNames.map(name => "📎 " + name)].filter(Boolean).join("\n"), "user");
+
+  // Clear the composer immediately so sent files do not remain queued.
+  pendingFiles = [];
+  clearAttachmentPreview();
   activeChatController = new AbortController();
   setGenerating(true);
 
   try {
-    const attachments = await Promise.all(files.map(async file => ({
-      name: file.name,
-      type: file.type || "text/plain",
-      text: await file.text()
-    })));
+    const attachments = await Promise.all(files.map(async file => {
+      if (file.type.startsWith("image/")) {
+        return { name: file.name, type: file.type, dataUrl: await readFileAsDataURL(file) };
+      }
+      return { name: file.name, type: file.type || "text/plain", text: await file.text() };
+    }));
     await streamLocalChat(prompt, attachments);
-    pendingFiles = [];
-    const preview = $("attachmentPreview");
-    if (preview) { preview.innerHTML = ""; preview.classList.add("hidden"); }
-    const picker = $("filePicker");
-    if (picker) picker.value = "";
   } catch (error) {
     addMessage("Something went wrong: " + error.message, "assistant");
   } finally {
     activeChatController = null;
     setGenerating(false);
+    // Reset the native picker too, allowing the same file to be selected again.
+    if ($("filePicker")) $("filePicker").value = "";
+    pendingFiles = [];
+    clearAttachmentPreview();
   }
 }
 
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
+}
 
+function clearAttachmentPreview() {
+  const preview = $("attachmentPreview");
+  if (preview) {
+    preview.innerHTML = "";
+    preview.classList.add("hidden");
+  }
+}
+
+function renderAttachmentPreview() {
+  const preview = $("attachmentPreview");
+  if (!preview) return;
+  preview.classList.toggle("hidden", pendingFiles.length === 0);
+  preview.innerHTML = pendingFiles.map((file, index) => `
+    <div class="attachment-chip">
+      <span>${escapeHTML(file.name)}</span>
+      <button type="button" data-remove-file="${index}" aria-label="Remove file">×</button>
+    </div>
+  `).join("");
+}
 
 function stopGeneration() {
   if (activeChatController) {
@@ -601,10 +643,12 @@ function stopGeneration() {
 
 function newChat() {
   createChat();
+  showChatView();
 }
 
 function temporaryChat() {
   createChat("Temporary chat", true);
+  showChatView();
 }
 
 function addProject() {
@@ -699,9 +743,8 @@ function renderSecretTalkDetail() {
     ${active ? '<div class="secret-talk-live-panel"><b>◌ Agents are working</b><p>Preparing contributions and checking the task. The time shown is an estimate; actual model response times can vary.</p><div id="secretTalkEta">Estimated time remaining: calculating…</div></div>' : ''}
     ${roundTranscript ? `<div class="secret-talk-discussion"><h3>Agent contributions</h3><p class="secret-talk-private-note">These are the agents’ written contributions and summaries, not private internal reasoning.</p>${roundTranscript}</div>` : ""}
     ${final}${error}
-    <div class="secret-talk-detail-actions">${active ? '<button id="cancelSecretTalk" class="danger-outline" type="button">Cancel task</button>' : ''}${job.final ? '<button id="copySecretTalk" class="secondary" type="button">Copy final answer</button>' : ''}</div>
-    <p class="secret-talk-private-note">The discussion panel shows agent contributions after the task finishes. This version runs the agents in one server request, so individual live messages are not streamed while they are being generated.</p>`;
-  $("cancelSecretTalk")?.addEventListener("click", () => cancelSecretTalk(job.id));
+    <div class="secret-talk-detail-actions">${job.final ? '<button id="copySecretTalk" class="secondary" type="button">Copy final answer</button>' : ''}</div>
+    <p class="secret-talk-private-note">The discussion panel shows agent contributions after the task finishes. This version runs each task in one server request, so live agent messages and cancellation are not available while it is running.</p>`;
   $("copySecretTalk")?.addEventListener("click", () => { GenUICopySecretTalk(job.final); });
 }
 
@@ -786,19 +829,6 @@ async function startSecretTalk() {
 async function refreshSecretTalkJobs() {
   renderSecretTalkJobs();
   renderSecretTalkDetail();
-}
-
-async function cancelSecretTalk(id) {
-  const job = secretTalkJobs.find(item => item.id === id);
-
-  if (!job) return;
-
-  if (job.status === "completed") {
-    toast("This task has already completed.");
-    return;
-  }
-
-  toast("This version cannot cancel a task while agents are working.");
 }
 
 function showSecretTalkView() {
@@ -926,10 +956,19 @@ async function verifyOwner() {
   if (message) message.textContent = "Checking with the secure server…";
   try {
     const result = await api("owner/verify", { code });
+    ownerSession = true;
     if (message) message.textContent = result.message || "Owner code verified.";
-    toast("Owner access verified for this session.");
+    renderAll();
+    $("ownerCode").value = "";
+    hideOwnerAccess();
+    toast("Owner access verified. Unlimited usage is now active for this session.");
   } catch (error) {
     if (message) message.textContent = error.message;
+    const locked = /lock|too many|24.hour|attempt/i.test(error.message);
+    if (locked) {
+      if (button) button.disabled = true;
+      if ($("ownerCode")) $("ownerCode").disabled = true;
+    }
   } finally {
     if (button) button.disabled = false;
   }
@@ -1116,31 +1155,35 @@ function initializeEventListeners() {
     if (button) deleteProject(button.dataset.id);
   });
 
-  // Attach files and keep them queued until the message is sent.
+  // Attach images and text/code files. Also accept pasted screenshots from the clipboard.
+  const filePicker = $("filePicker");
+  if (filePicker) filePicker.accept = "image/*,.txt,.md,.csv,.json,.js,.ts,.jsx,.tsx,.html,.css,.py,.java,.cpp,.c,.h,.xml,.yaml,.yml,.log";
   $("attachButton")?.addEventListener("click", () => $("filePicker")?.click());
-
   $("filePicker")?.addEventListener("change", event => {
-    pendingFiles = [...pendingFiles, ...event.target.files];
-    const preview = $("attachmentPreview");
-    if (!preview) return;
-    preview.classList.toggle("hidden", pendingFiles.length === 0);
-    preview.innerHTML = pendingFiles.map((file, index) => `
-      <div class="attachment-chip"><span>${escapeHTML(file.name)}</span>
-      <button type="button" data-remove-file="${index}" aria-label="Remove file">×</button></div>
-    `).join("");
+    pendingFiles = [...pendingFiles, ...Array.from(event.target.files || [])];
+    renderAttachmentPreview();
     event.target.value = "";
   });
-
   $("attachmentPreview")?.addEventListener("click", event => {
     const remove = event.target.closest("[data-remove-file]");
     if (!remove) return;
     pendingFiles.splice(Number(remove.dataset.removeFile), 1);
-    const preview = $("attachmentPreview");
-    preview.classList.toggle("hidden", pendingFiles.length === 0);
-    preview.innerHTML = pendingFiles.map((file, index) => `
-      <div class="attachment-chip"><span>${escapeHTML(file.name)}</span>
-      <button type="button" data-remove-file="${index}">×</button></div>
-    `).join("");
+    renderAttachmentPreview();
+  });
+  $("chatInput")?.addEventListener("paste", event => {
+    const pastedImages = Array.from(event.clipboardData?.items || [])
+      .filter(item => item.kind === "file" && item.type.startsWith("image/"))
+      .map(item => item.getAsFile())
+      .filter(Boolean);
+    if (!pastedImages.length) return;
+    event.preventDefault();
+    const namedImages = pastedImages.map((file, index) => {
+      const extension = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      return new File([file], `pasted-image-${Date.now()}-${index + 1}.${extension}`, { type: file.type });
+    });
+    pendingFiles = [...pendingFiles, ...namedImages];
+    renderAttachmentPreview();
+    toast("Image pasted. Send your message to upload it.");
   });
 
   $("saveDisplayName")?.addEventListener("click", () => {
